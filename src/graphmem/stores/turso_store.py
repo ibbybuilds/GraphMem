@@ -108,19 +108,13 @@ class TursoStore:
     def _connect(self) -> None:
         """
         Establish connection to Turso database.
-        
-        Architecture: LOCAL-FIRST
-        - All queries execute against the local SQLite file (fast, no network)
-        - Cloud sync happens separately via sync() call
-        - This avoids websocket timeout issues during long operations
+
+        Always uses local-only connection for speed. Cloud sync via embedded
+        replica mode was found to be prohibitively slow (54+ minutes per ingest)
+        due to GraphMem's write pattern. Use manual backup for multi-PC sync.
         """
-        # Always connect to local file first for fast operations
         self.conn = libsql.connect(self.db_path)
-        
-        if self.turso_url and self.turso_auth_token:
-            logger.info(f"TursoStore connected (local: {self.db_path}, cloud sync available)")
-        else:
-            logger.info(f"TursoStore connected (local-only): {self.db_path}")
+        logger.info(f"TursoStore connected (local: {self.db_path})")
     
     def _reconnect(self) -> None:
         """Reconnect to database after a stale connection error."""
@@ -869,31 +863,11 @@ class TursoStore:
     
     def _sync(self) -> None:
         """
-        Sync local database to Turso Cloud.
-        
-        Creates a temporary cloud connection to push local changes.
-        This is a separate operation from normal queries to avoid websocket timeout issues.
+        No-op in local-first mode. Cloud sync is done explicitly via
+        'graphmem sync-push' / 'graphmem sync-pull' commands since
+        libsql embedded replica is too slow for GraphMem's write pattern.
         """
-        if not self.turso_url or not self.turso_auth_token:
-            logger.debug("No cloud credentials, skipping sync")
-            return
-        
-        try:
-            # Create temporary cloud-connected replica for sync
-            cloud_conn = libsql.connect(
-                self.db_path,
-                sync_url=self.turso_url,
-                auth_token=self.turso_auth_token,
-            )
-            
-            # Sync local changes to cloud
-            if hasattr(cloud_conn, 'sync'):
-                cloud_conn.sync()
-                logger.debug("Synced local changes to Turso Cloud")
-            
-            cloud_conn.close()
-        except Exception as e:
-            logger.warning(f"Turso cloud sync failed (will retry later): {e}")
+        pass
     
     def close(self) -> None:
         """Close the database connection and sync to cloud if configured."""
